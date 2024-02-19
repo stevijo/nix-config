@@ -1,0 +1,56 @@
+# The nixpkgs overlays of this configuration.
+#
+# They pull in the packages of nixos-unstable, patch the SteamOS manager for
+# the Ally, and add the age plugin for the YubiKey.
+#
+# The overlay is exported as `overlays.default` (which every configuration
+# applies via `base.nix`), and the packages it defines are exported as
+# `packages.<system>.*`, so they can be installed with `nix profile`.
+{ inputs, lib, config, ... }:
+
+let
+  overlay = final: prev:
+    let
+      system = prev.stdenv.hostPlatform.system;
+      age' = prev.age;
+      unstable = import inputs.nixpkgs-unstable {
+        inherit system;
+        config.allowUnfree = true;
+      };
+    in
+    rec {
+      inherit (unstable)
+        kitty
+        neovim-unwrapped
+        sway-unwrapped
+        wlroots
+        yubico-piv-tool
+        nerd-fonts;
+      direnv = prev.direnv.overrideAttrs (_: {
+        doCheck = false;
+      });
+      age-plugin-yubi25519 = final.callPackage ./packages/age-plugin-yubi25519.pkg.nix { };
+      age-plugin-secp384 = final.callPackage ./packages/age-plugin-secp384.pkg.nix { };
+      stevijoAge = age'.withPlugins (plugins: lib.attrsets.attrValues plugins ++ [
+        age-plugin-yubi25519
+        age-plugin-secp384
+      ]);
+    };
+in
+{
+  flake.overlays.default = overlay;
+
+  perSystem = { system, ... }:
+    let
+      pkgs = import inputs.nixpkgs {
+        inherit system;
+        overlays = [ config.flake.overlays.default ];
+        config.allowUnfree = true;
+      };
+    in
+    {
+      _module.args.pkgs = pkgs;
+
+      legacyPackages = pkgs;
+    };
+}
