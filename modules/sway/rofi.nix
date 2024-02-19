@@ -1,0 +1,20 @@
+{ ... }:
+
+{
+  homeManager.modules.sway = { pkgs, ... }: {
+
+    programs.rofi = {
+      enable = true;
+      package = pkgs.rofi;
+      settings = {
+        font = "DroidSansM Nerd Font 12";
+        display-drun = " ";
+        show-icons = true;
+        drun-display-format = "{name}";
+        disable-history = false;
+        sidebar-mode = false;
+      };
+      theme = ./style.rasi;
+    };
+  };
+}
