@@ -17,6 +17,7 @@
       kitty
       rectangle
       age-plugin-yubi25519
+      age-plugin-secp384
       age
       mise
     ];
