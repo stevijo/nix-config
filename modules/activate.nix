@@ -2,12 +2,11 @@
 #
 # `nix run .` activates the configuration of this machine, `nix run . <host>`
 # the configuration of another host, over SSH if it is not this machine.
-{ config, inputs, lib, ... }:
+{ config, lib, ... }:
 
 {
   perSystem = { pkgs, system, inputs', ... }:
     let
-      # Like writeShellApplication, but for Nushell scripts.
       writeNushellApplication =
         { name
         , runtimeInputs ? [ ]

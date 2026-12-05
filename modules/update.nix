@@ -11,6 +11,8 @@
           "nixpkgs"
           "nixpkgs-unstable"
           "home-manager"
+          "home-manager-unstable"
+          "jovian"
           "nix-darwin"
           "nix-index-database"
         ]}
