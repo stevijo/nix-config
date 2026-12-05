@@ -13,6 +13,9 @@ let
         history = {
           path = lib.mkDefault "/${if pkgs.stdenv.hostPlatform.isDarwin then "Users" else "home"}/stefan.mayer/.histfile";
         };
+        initContent = ''
+          alias ss='ssh-add -s ${builtins.head pkcs11Whitelist}'
+        '';
         envExtra =
           let
             cfg = config.services.ssh-agent;
