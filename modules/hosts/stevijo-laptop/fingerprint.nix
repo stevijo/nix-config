@@ -12,6 +12,7 @@
         }
       });
     '';
+    security.pam.services.login.fprintAuth = lib.mkForce true;
     services.dbus.packages = [ pkgs.gcr_4 ];
     services.udev.packages = [ pkgs.yubikey-personalization ];
   };
