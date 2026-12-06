@@ -524,11 +524,11 @@
         nixpkgs.overlays = lib.mkIf cfg.enable [
           (
             final: prev: {
-              dpdk = final.callPackage ../packages/dpdk.pkg.nix {
+              dpdk = final.callPackage ./packages/dpdk.pkg.nix {
                 inherit (prev) dpdk;
               };
 
-              vpp = final.callPackage ../packages/vpp.pkg.nix {
+              vpp = final.callPackage ./packages/vpp.pkg.nix {
                 inherit (prev) vpp;
                 dpdk = final.dpdk;
               };
