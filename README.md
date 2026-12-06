@@ -22,7 +22,7 @@ modules/                  the dendritic tree, every .nix file is a module
   users/                  the home-manager settings of each user
   docker.nix, sops.nix, kitty.nix, fontconfig.nix
   firewall.nix            the nftables rulesets of the routers
-  vpp.nix + _vpp/         the module of VPP, which is not in nixpkgs yet, and
+  vpp.nix                 the module of VPP, which is not in nixpkgs yet, and
                           the overlay of its patched package
   hosts/                  the hosts and their settings
   lib/pkgs.nix            the package set of the per-system outputs
@@ -115,34 +115,12 @@ configuration of its users as well.
 
 | host             | kind       | platform       | notes                                          |
 | ---------------- | ---------- | -------------- | ---------------------------------------------- |
-| `router`         | nixos      | x86_64-linux   | routes and terminates the IPsec tunnel          |
+| `router`         | nixos      | x86_64-linux   | routes and terminates the IPsec tunnel         |
 | `bigbox`         | nixos      | x86_64-linux   | the router of the home network                 |
 | `ally`           | nixos      | x86_64-linux   | runs nixos-unstable, for the Jovian vendor packages |
 | `stevijo-laptop` | nixos      | x86_64-linux   | the Framework 13                               |
 | `G56K599LK7`     | nix-darwin | aarch64-darwin | the macOS machine                              |
-| `vyos`           | nixos      | x86_64-linux   | the router at the edge of the network, which runs the packet processor |
-
-### The console of the routers
-
-The routers are only reachable over the network, and the faster-router is
-only reachable over its own public address, so the console is the way in
-when the network is down.
-
-The console is the serial port of the machine: the port of the machine
-(`ttyS0`), which is the port of a virtual machine and of a server, and the
-port of the management controller (`ttyUSB0`), which is reached with IPMI.
-The kernel writes to both of them and there is a getty on each of them.
-
-The account of the console is `stevijo`, with the key of the age key, which
-the router needs anyway to decrypt its secrets.
-
-```sh
-ipmitool -I lanplus -U <user> sol activate   # the console of the controller
-```
-
-The age key has to be on the router before the first activation, otherwise
-the secrets cannot be decrypted and the activation fails. It is the key of
-the user, at `/home/stevijo/.ssh/id_ed25519`.
+| `vyos`           | nixos      | x86_64-linux   | the router in colocation handling ipv6         |
 
 ## Applying the configuration
 
