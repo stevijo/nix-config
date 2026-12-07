@@ -4,10 +4,31 @@
   nixDarwin.configurations.G56K599LK7.module = { config, lib, pkgs, ... }: {
     nixpkgs.overlays = [
       (final: prev:
-        {
-          inherit (import inputs.nixpkgs-unstable {
+        let
+          unstable = import inputs.nixpkgs-unstable {
             system = prev.stdenv.hostPlatform.system;
-          }) mise;
+          };
+        in
+        {
+          mise =
+            let
+              version = "2026.11.6";
+            in
+            prev.lib.warnIf (prev.lib.versionOlder version unstable.mise.version)
+              "nixpkgs' mise is ${unstable.mise.version} now: remove the mise overlay"
+              unstable.mise.overrideAttrs
+              (oldAttrs: {
+                doCheck = false;
+
+                patches = (oldAttrs.patches or [ ]) ++ [
+                  ./0001-fix-http-use-rustls-on-macOS-so-native-tls-builds-ca.patch
+                  (final.fetchpatch2 {
+                    name = "use-http-client.path";
+                    url = "https://github.com/jdx/mise/commit/c6d1c9a1cd8ac7c8529e29a3fc260c0a632a6582.patch?full_index=1";
+                    hash = "sha256-xoKZhzeH6mLqsOlcRQDhJJRxvl4fxbEkFG+kgtQaO60=";
+                  })
+                ];
+              });
         })
     ];
 

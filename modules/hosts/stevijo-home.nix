@@ -26,9 +26,9 @@
     '';
 
     programs.zsh.profileExtra = ''
-        if [ -e /home/stevijo/.nix-profile/etc/profile.d/nix.sh ]; then
-           . /home/stevijo/.nix-profile/etc/profile.d/nix.sh;
-        fi
+      if [ -e /home/stevijo/.nix-profile/etc/profile.d/nix.sh ]; then
+         . /home/stevijo/.nix-profile/etc/profile.d/nix.sh;
+      fi
     '';
 
     home.username = "stevijo";

@@ -1,0 +1,368 @@
+From d9d51a16fe271e8d1e476e45d4dd3c63dc4eac1c Mon Sep 17 00:00:00 2001
+From: jdx <216188+jdx@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 08:17:09 +0700
+Subject: [PATCH] fix(http): use rustls on macOS so native-tls builds can reach
+ TLS 1.3 servers (#16410)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+On macOS, builds of mise with the default Cargo features, such as
+Homebrew's, failed every `npm:` install that has provenance to verify,
+and skipped some GitHub artifact attestations with a warning:
+
+```
+npm provenance for @agentclientprotocol/codex-acp@2.12.2-preview.8 did not verify: Trust root error: ... GET https://tuf-repo-cdn.sigstore.dev/17.root.json failed: ... client error (Connect): bad protocol version
+```
+
+These builds used Apple's Secure Transport, which stops at TLS 1.2, and
+Sigstore's TUF repository now requires TLS 1.3. mise's HTTP clients now
+use rustls on Apple platforms whichever TLS feature is selected, as the
+official release binaries already do. The fix therefore also covers any
+other server that requires TLS 1.3.
+
+Certificates are still verified against the macOS keychain, and
+`extra_ca_certs` still applies. Linux and Windows builds are unchanged.
+
+Fixes #16409
+
+On an Apple silicon Mac, with a debug build using default features and
+an empty `HOME`:
+
+- Without the change, `mise install github:jdx/hk` warned that an
+attestation was not checked because a TUF trust root could not be
+loaded, and a new test against a TLS 1.3-only local server failed with
+Secure Transport error -9836 (`bad protocol version`).
+- With the change, `mise install
+npm:@agentclientprotocol/codex-acp@2.12.2-preview.8` installed, the `hk`
+attestations verified with no such warning, and the `mise-tls` tests
+passed.
+
+Clippy and the `mise-tls` tests also pass on Linux.
+
+*AI-assisted — Tool: Claude Code; model: anthropic/claude-sonnet-5-5;
+version: unavailable.*
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+<!-- CURSOR_SUMMARY -->
+---
+
+> [!NOTE]
+> **Medium Risk**
+> Changes TLS behavior for all macOS HTTP(S) clients but keeps platform
+trust roots and extra CA behavior; Linux/Windows are unchanged.
+>
+> **Overview**
+> **Forces rustls for HTTPS on Apple**, even when callers or default
+Cargo features request `native-tls`, because Secure Transport cannot
+negotiate TLS 1.3 (breaking Sigstore TUF, npm provenance, etc.).
+>
+> In `mise-tls`, `build_client` now runs builders through
+**`with_tls_backend`**, which on `target_vendor = "apple"` calls
+**`tls_backend_rustls()`**. Apple-target **`Cargo.toml`** pulls in
+reqwest with the **`rustls`** feature, and **`cfg`** gates for extra CA
+handling treat Apple like rustls builds so custom CAs still merge
+correctly. **Tests** add a TLS 1.3-only server path and an Apple-only
+check that a `native-tls` builder still connects.
+>
+> **Docs** (`contributing`, `faq`, `packaging`) now state that macOS
+does not use OpenSSL/native-tls for mise HTTP and that default-feature
+macOS builds use rustls like release binaries.
+>
+> <sup>Reviewed by [Cursor Bugbot](https://cursor.com/bugbot) for commit
+d0d48f4512874c1d694eb0401c1a82b4d52ef83b. Bugbot is set up for automated
+code reviews on this repo. Configure
+[here](https://www.cursor.com/dashboard/bugbot).</sup>
+<!-- /CURSOR_SUMMARY -->
+
+<!-- This is an auto-generated comment: release notes by coderabbit.ai
+-->
+<!-- coderabbit-ai-generated:v1 -->
+
+* **Bug Fixes**
+* macOS HTTP connections now use rustls regardless of the selected TLS
+feature, enabling connections to servers that require TLS 1.3.
+
+* **Documentation**
+* Updated build, FAQ, and packaging guidance to clarify that macOS uses
+rustls and does not require OpenSSL, while Linux builds retain the
+OpenSSL requirement.
+<!-- end of auto-generated comment: release notes by coderabbit.ai -->
+
+---------
+
+Co-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ crates/mise-tls/Cargo.toml |  5 +++
+ crates/mise-tls/src/lib.rs | 88 ++++++++++++++++++++++++++++++++------
+ docs/faq.md                |  2 +-
+ docs/packaging.md          |  6 ++-
+ 4 files changed, 84 insertions(+), 17 deletions(-)
+
+diff --git a/crates/mise-tls/Cargo.toml b/crates/mise-tls/Cargo.toml
+index 484d5bd4e..b0ff93ce9 100644
+--- a/crates/mise-tls/Cargo.toml
++++ b/crates/mise-tls/Cargo.toml
+@@ -11,6 +11,11 @@ log = "0.4"
+ reqwest = { version = "0.13", default-features = false }
+ webpki-root-certs = { version = "1", optional = true }
+ 
++# `build_client` always uses rustls on Apple platforms, whatever the features:
++# native-tls is Secure Transport there, which stops at TLS 1.2.
++[target.'cfg(target_vendor = "apple")'.dependencies]
++reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
++
+ [dev-dependencies]
+ rcgen = { version = "0.14", default-features = false, features = [
+   "aws_lc_rs",
+diff --git a/crates/mise-tls/src/lib.rs b/crates/mise-tls/src/lib.rs
+index 46e7a5e8a..e0e181d09 100644
+--- a/crates/mise-tls/src/lib.rs
++++ b/crates/mise-tls/src/lib.rs
+@@ -1,4 +1,10 @@
+-//! Trust roots for HTTPS clients.
++//! TLS setup for HTTPS clients.
++//!
++//! On Apple platforms [`build_client`] always uses rustls, including in builds
++//! with the `native-tls` feature. native-tls is Secure Transport there, which
++//! stops at TLS 1.2, so it cannot reach a server that requires TLS 1.3, such as
++//! Sigstore's TUF repository. rustls verifies certificates against the same
++//! keychain.
+ //!
+ //! With rustls, reqwest verifies certificates against the operating system's
+ //! trust store and refuses to build a client when that store has no roots, for
+@@ -44,7 +50,8 @@ struct ExtraCaCerts {
+     #[cfg(any(
+         feature = "native-tls",
+         feature = "rustls",
+-        feature = "rustls-native-roots"
++        feature = "rustls-native-roots",
++        target_vendor = "apple"
+     ))]
+     certs: Vec<reqwest::Certificate>,
+ }
+@@ -91,7 +98,8 @@ pub fn set_extra_ca_certs(path: Option<&Path>) {
+     any(
+         feature = "native-tls",
+         feature = "rustls",
+-        feature = "rustls-native-roots"
++        feature = "rustls-native-roots",
++        target_vendor = "apple"
+     )
+ ))]
+ fn extra_ca_certs_error() -> Option<String> {
+@@ -115,7 +123,8 @@ fn warn_unusable_extra_ca_certs(extra: &mut ExtraCaCerts) {
+ #[cfg(any(
+     feature = "native-tls",
+     feature = "rustls",
+-    feature = "rustls-native-roots"
++    feature = "rustls-native-roots",
++    target_vendor = "apple"
+ ))]
+ fn load_extra_ca_certs(extra: &mut ExtraCaCerts, path: &Path) -> Result<(), String> {
+     let pem = std::fs::read(path).map_err(|err| err.to_string())?;
+@@ -130,7 +139,8 @@ fn load_extra_ca_certs(extra: &mut ExtraCaCerts, path: &Path) -> Result<(), Stri
+ #[cfg(not(any(
+     feature = "native-tls",
+     feature = "rustls",
+-    feature = "rustls-native-roots"
++    feature = "rustls-native-roots",
++    target_vendor = "apple"
+ )))]
+ fn load_extra_ca_certs(_extra: &mut ExtraCaCerts, _path: &Path) -> Result<(), String> {
+     Err("this build of mise has no TLS support".to_string())
+@@ -140,7 +150,8 @@ fn load_extra_ca_certs(_extra: &mut ExtraCaCerts, _path: &Path) -> Result<(), St
+ #[cfg(any(
+     feature = "native-tls",
+     feature = "rustls",
+-    feature = "rustls-native-roots"
++    feature = "rustls-native-roots",
++    target_vendor = "apple"
+ ))]
+ fn with_extra_ca_certs(builder: ClientBuilder) -> ClientBuilder {
+     let mut extra = EXTRA_CA_CERTS.lock().unwrap_or_else(|e| e.into_inner());
+@@ -158,7 +169,8 @@ fn with_extra_ca_certs(builder: ClientBuilder) -> ClientBuilder {
+ #[cfg(not(any(
+     feature = "native-tls",
+     feature = "rustls",
+-    feature = "rustls-native-roots"
++    feature = "rustls-native-roots",
++    target_vendor = "apple"
+ )))]
+ fn with_extra_ca_certs(builder: ClientBuilder) -> ClientBuilder {
+     let mut extra = EXTRA_CA_CERTS.lock().unwrap_or_else(|e| e.into_inner());
+@@ -179,11 +191,13 @@ fn with_extra_ca_certs(builder: ClientBuilder) -> ClientBuilder {
+ /// (`?private_token=`, a signed URL), to every host a request is redirected
+ /// to, and mise has no use for the header.
+ ///
++/// On Apple platforms the client uses rustls, whatever backend `make` chose.
++///
+ /// With [`set_ipv4_only`] on, the client connects over IPv4 only, and it trusts
+ /// the certificates [`set_extra_ca_certs`] read as well as its usual roots.
+ pub fn build_client(make: impl Fn() -> ClientBuilder) -> reqwest::Result<Client> {
+     let make = |extra_ca_certs: bool| {
+-        let builder = make().referer(false);
++        let builder = with_tls_backend(make().referer(false));
+         let builder = if extra_ca_certs {
+             with_extra_ca_certs(builder)
+         } else {
+@@ -217,12 +231,25 @@ pub fn build_client(make: impl Fn() -> ClientBuilder) -> reqwest::Result<Client>
+     }
+ }
+ 
++/// Replaces Secure Transport, which cannot speak TLS 1.3, with rustls.
++#[cfg(target_vendor = "apple")]
++fn with_tls_backend(builder: ClientBuilder) -> ClientBuilder {
++    builder.tls_backend_rustls()
++}
++
++/// Elsewhere the backend reqwest or the caller picked stays.
++#[cfg(not(target_vendor = "apple"))]
++fn with_tls_backend(builder: ClientBuilder) -> ClientBuilder {
++    builder
++}
++
+ /// Whether [`set_extra_ca_certs`] loaded certificates that clients still add.
+ fn has_extra_ca_certs() -> bool {
+     #[cfg(any(
+         feature = "native-tls",
+         feature = "rustls",
+-        feature = "rustls-native-roots"
++        feature = "rustls-native-roots",
++        target_vendor = "apple"
+     ))]
+     {
+         let extra = EXTRA_CA_CERTS.lock().unwrap_or_else(|e| e.into_inner());
+@@ -231,7 +258,8 @@ fn has_extra_ca_certs() -> bool {
+     #[cfg(not(any(
+         feature = "native-tls",
+         feature = "rustls",
+-        feature = "rustls-native-roots"
++        feature = "rustls-native-roots",
++        target_vendor = "apple"
+     )))]
+     false
+ }
+@@ -247,7 +275,8 @@ fn discard_extra_ca_certs(err: &reqwest::Error) {
+     #[cfg(any(
+         feature = "native-tls",
+         feature = "rustls",
+-        feature = "rustls-native-roots"
++        feature = "rustls-native-roots",
++        target_vendor = "apple"
+     ))]
+     extra.certs.clear();
+     let mut message = err.to_string();
+@@ -343,7 +372,8 @@ mod tests {
+     any(
+         feature = "native-tls",
+         feature = "rustls",
+-        feature = "rustls-native-roots"
++        feature = "rustls-native-roots",
++        target_vendor = "apple"
+     )
+ ))]
+ mod extra_ca_certs_tests {
+@@ -362,6 +392,13 @@ mod extra_ca_certs_tests {
+     /// Serves HTTPS on a loopback port with a certificate signed by a new CA
+     /// that nothing trusts. Returns that CA as PEM and the server's URL.
+     fn serve_https() -> (String, String) {
++        serve_https_with(rustls::DEFAULT_VERSIONS)
++    }
++
++    /// [`serve_https`] for a server that speaks only `versions`.
++    fn serve_https_with(
++        versions: &[&'static rustls::SupportedProtocolVersion],
++    ) -> (String, String) {
+         let now = time::OffsetDateTime::now_utc();
+         let ca_key = rcgen::KeyPair::generate().unwrap();
+         let mut ca_params = rcgen::CertificateParams::default();
+@@ -392,7 +429,7 @@ mod extra_ca_certs_tests {
+         let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+             rustls::crypto::aws_lc_rs::default_provider(),
+         ))
+-        .with_safe_default_protocol_versions()
++        .with_protocol_versions(versions)
+         .unwrap()
+         .with_no_client_auth()
+         .with_single_cert(
+@@ -434,7 +471,11 @@ mod extra_ca_certs_tests {
+         backends.push(("native-tls", || {
+             Client::builder().no_proxy().tls_backend_native()
+         }));
+-        #[cfg(any(feature = "rustls", feature = "rustls-native-roots"))]
++        #[cfg(any(
++            feature = "rustls",
++            feature = "rustls-native-roots",
++            target_vendor = "apple"
++        ))]
+         backends.push(("rustls", || {
+             Client::builder().no_proxy().tls_backend_rustls()
+         }));
+@@ -477,6 +518,25 @@ mod extra_ca_certs_tests {
+         }
+     }
+ 
++    /// Asking for native-tls still gets a client that speaks TLS 1.3. Holds
++    /// `CLIENT_BUILD_LOCK`, so no other test builds a client while the extra CA
++    /// certificates are set.
++    #[cfg(all(target_vendor = "apple", feature = "native-tls"))]
++    #[tokio::test]
++    async fn reaches_a_server_that_requires_tls_1_3() {
++        let (ca, url) = serve_https_with(&[&rustls::version::TLS13]);
++        let ca = temp_file("tls13-ca.pem", ca.as_bytes());
++        let client = {
++            let _lock = CLIENT_BUILD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
++            set_extra_ca_certs(Some(&ca));
++            let client = build_client(|| Client::builder().no_proxy().tls_backend_native());
++            set_extra_ca_certs(None);
++            client.unwrap()
++        };
++        let response = client.get(&url).send().await;
++        assert!(response.is_ok(), "{:?}", response.err());
++    }
++
+     /// A client that fails to build for a reason of its own leaves the bundle
+     /// for later clients. Holds `CLIENT_BUILD_LOCK`, so no other test builds a
+     /// client while the extra CA certificates are set.
+diff --git a/docs/faq.md b/docs/faq.md
+index fa23d5d35..9d6aeeb76 100644
+--- a/docs/faq.md
++++ b/docs/faq.md
+@@ -247,7 +247,7 @@ traffic-inspecting proxy CA, is trusted. That holds for the official release
+ binaries, including the deb and rpm packages built from them. They use rustls
+ with the platform's certificate verifier. A build from source with default
+ Cargo features, such as `cargo install`, uses the platform TLS library instead
+-(OpenSSL on Linux). See [build features](/packaging.html#build-features).
++(OpenSSL on Linux), except on macOS, where it uses rustls too. See [build features](/packaging.html#build-features).
+ 
+ On Linux, the release binaries also honor `SSL_CERT_FILE` and `SSL_CERT_DIR`.
+ Setting either one **replaces** the system store rather than adding to it, so a
+diff --git a/docs/packaging.md b/docs/packaging.md
+index 3eb0ea300..95761d6aa 100644
+--- a/docs/packaging.md
++++ b/docs/packaging.md
+@@ -24,7 +24,7 @@ disabled for this install, update mise the same way you installed it".
+ 
+ | Feature             | Effect                                                                                 |
+ | ------------------- | -------------------------------------------------------------------------------------- |
+-| `native-tls`        | TLS through the platform library, which is OpenSSL on Linux                            |
++| `native-tls`        | TLS through the platform library, which is OpenSSL on Linux (not used on macOS)        |
+ | `vfox/vendored-lua` | Compiles the Lua 5.1 that vfox plugins run on; without it, mise links a system Lua 5.1 |
+ | `self_update`       | The `mise self-update` implementation                                                  |
+ 
+@@ -33,7 +33,9 @@ The `rustls` and `rustls-native-roots` features use rustls in place of
+ `--no-default-features` and `rustls-native-roots` in the feature list (see
+ `scripts/build-tarball.sh` for the complete list, which also includes
+ `self_update`, `vfox/vendored-lua` and per-target extras), so they use rustls
+-for TLS. Both TLS choices verify certificates against the operating system's trust store; see
++for TLS. On macOS, mise's HTTP clients use rustls with either choice, because
++the platform library there does not support TLS 1.3, which some servers require.
++Both TLS choices verify certificates against the operating system's trust store; see
+ [How does mise handle TLS certificates?](/faq.html#tls-certificates).
+ 
+ The build needs Rust at or above the `rust-version` in `Cargo.toml`, a C
+-- 
+2.50.1
+
