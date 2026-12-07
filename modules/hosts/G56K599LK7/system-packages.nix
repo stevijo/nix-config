@@ -21,6 +21,7 @@
       age-plugin-yubikey
       age
       mise
+      cosign
     ];
 
     fonts.packages = with pkgs; [

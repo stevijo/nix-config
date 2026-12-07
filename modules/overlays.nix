@@ -31,6 +31,24 @@ let
       });
       age-plugin-yubi25519 = final.callPackage ./packages/age-plugin-yubi25519.pkg.nix { };
       age-plugin-secp384 = final.callPackage ./packages/age-plugin-secp384.pkg.nix { };
+      cosign =
+        let
+          version = "3.1.6";
+        in
+        prev.lib.warnIf (prev.lib.versionOlder version prev.cosign.version)
+          "nixpkgs' cosign is ${prev.cosign.version} now: remove the cosign overlay"
+          prev.cosign.overrideAttrs
+          (attrs: {
+            doCheck = false;
+            patches = [
+              (final.fetchpatch2 {
+                name = "pkcs11.patch";
+                url = "https://github.com/trukhinyuri/cosign/commit/157a9ed16318f5027886a1e0af18eba7e8d1a316.patch?full_index=1";
+                hash = "sha256-of37Pd53GdNWti84rg54yRDNDYYAfbprmJOJMU8KlPk=";
+              })
+            ];
+          });
+
       age-plugin-yubikey =
         let
           version = "0.6.0";
