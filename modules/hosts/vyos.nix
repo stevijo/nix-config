@@ -7,7 +7,7 @@
 #
 # The machine which runs it is the one of the remote Proxmox which is on the
 # network of the office.
-{ config, ... }:
+{ config, inputs, ... }:
 
 let
   inherit (config.nixos.modules) firewall sops tunnel vpp server;
@@ -18,6 +18,8 @@ in
   config = {
     nixos.configurations.vyos = {
       sshTarget = "stevijo@vyos:2222";
+      buildOnTarget = false;
+      tags = [ "network" ];
 
       module = { config, lib, ... }: {
         username = "stevijo";

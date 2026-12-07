@@ -20,6 +20,8 @@
       };
     };
 
+    nix.settings.require-sigs = lib.mkForce false;
+
     security.sudo.extraRules = [
       {
         users = [ "stevijo" ];

@@ -25,6 +25,11 @@
     home-manager-unstable.inputs.nixpkgs.follows = "nixpkgs-unstable";
 
     import-tree.url = "github:vic/import-tree";
+
+    # The deployment tool for the remote hosts.
+    colmena.url = "github:nix-community/colmena/v0.6.0";
+    colmena.inputs.nixpkgs.follows = "nixpkgs";
+    colmena.inputs.stable.follows = "nixpkgs";
   };
 
   # The dendritic pattern: every file below `modules/` is a top-level

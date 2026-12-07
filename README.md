@@ -26,7 +26,7 @@ modules/                  the dendritic tree, every .nix file is a module
                           the overlay of its patched package
   hosts/                  the hosts and their settings
   lib/pkgs.nix            the package set of the per-system outputs
-  activate.nix + activate/  the activation script and its module
+  colmena.nix             the hive which deploys the hosts
   packages.nix + packages/  the packages and their callPackage files
   scripts/               the check of the configurations of the routers
   devshell.nix, update.nix, formatter.nix, overlays.nix
@@ -93,17 +93,26 @@ settings live in `modules/hosts/<name>/`:
 # modules/hosts/router.nix
 {
   nixos.configurations.router = {
+    homeManager = inputs.home-manager;
     sshTarget = "stevijo@router";
+    buildOnTarget = true;
+    tags = [ "network" ];
     module = { config, ... }: {
-      imports = [ base docker home-manager sops ];
+      imports = [ docker sops server ];
     };
   };
 }
 ```
 
 Besides its `module`, a host carries the metadata which is needed to build
-and to activate it: the `platform`, the `nixpkgs` and `homeManager` to build
-it with, and the `sshTarget` used to activate it remotely.
+and to deploy it: the `platform` and the `nixpkgs` to build it with, the
+`homeManager` to build it with, the `sshTarget` it is deployed to, the
+`buildOnTarget` which says whether it is built on itself, and the `tags` which
+select a group of hosts.
+
+The `module` of a host holds its features. The base module and its
+home-manager are added to it in `nixos.hostModules`, which is shared by the
+configurations of the flake and by the colmena hive.
 
 A host may also have an `extensions` module. It is applied after the host
 itself and gets `prev` bound to the host without it, which is how the
@@ -124,15 +133,35 @@ configuration of its users as well.
 
 ## Applying the configuration
 
+The hosts are deployed with [colmena](https://github.com/nix-community/colmena),
+which builds their configuration and copies it to them. It is in the devshell:
+
 ```sh
-just run              # activate the configuration of this machine
-just run <host>       # activate the configuration of another host, over SSH
-just run <host>,<host>  # activate several hosts
-just run all          # activate every host of the configuration
+colmena build                # build the configurations of the hosts
+colmena apply --on <host>    # deploy the configuration of a host
+colmena apply --on @network  # deploy the configuration of a group of hosts
+colmena apply-local          # deploy the configuration of this machine
 ```
 
-The activation script lives in `modules/activate/activate.nu` and is adapted
-from [nixos-unified](https://github.com/srid/nixos-unified) (MIT).
+The hive of colmena is built in `modules/colmena.nix` from the modules of every
+host: its `sshTarget` is split into the host, the user and the port of the
+deployment. A host without an `sshTarget` is deployed on the machine it runs
+on, with `colmena apply-local`.
+
+The home-manager configuration of a host is part of its system: home-manager
+runs inside NixOS and nix-darwin, so deploying a host deploys the home
+configuration of its users as well.
+
+The hosts which are neither NixOS nor nix-darwin, and the macOS, are deployed
+by hand:
+
+```sh
+# the home configuration of the desktop
+nix run .#home-manager -- switch --flake '.#legacyPackages.homeConfigurations."stevijo@DESKTOP-HPTLRBM"'
+
+# the macOS machine
+sudo nix run .#darwin-rebuild -- switch --flake .#darwinConfigurations.G56K599LK7
+```
 
 ## Working on this configuration
 

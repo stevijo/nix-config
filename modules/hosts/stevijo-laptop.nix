@@ -1,7 +1,7 @@
 # The Framework 13 laptop.
 #
 # The host specific settings live in `modules/hosts/stevijo-laptop/`.
-{ config, ... }:
+{ config, inputs, ... }:
 
 let
   nixos = config.nixos.modules;

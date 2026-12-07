@@ -26,11 +26,6 @@ check:
 dev:
   nix develop
 
-# Activate the configuration
-[group('Main')]
-@run *args:
-    nix run . {{args}}
-
 # Run this after editing .sops.yaml
 [group('Main')]
 sops-updatekeys:

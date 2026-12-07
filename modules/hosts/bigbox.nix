@@ -5,7 +5,7 @@
 # faster-router.
 #
 # The host specific settings live in `modules/hosts/bigbox/`.
-{ config, ... }:
+{ config, inputs, ... }:
 
 let
   inherit (config.nixos.modules) firewall sops tunnel vpp server;
@@ -15,7 +15,10 @@ in
 {
   config = {
     nixos.configurations.bigbox = {
+      homeManager = inputs.home-manager;
       sshTarget = "stevijo@192.168.178.1";
+      buildOnTarget = false;
+      tags = [ "network" ];
 
       module = { config, lib, ... }: {
         username = "stevijo";

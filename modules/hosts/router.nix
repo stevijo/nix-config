@@ -13,6 +13,9 @@ in
   config = {
     nixos.configurations.router = {
       sshTarget = "stevijo@router";
+      buildOnTarget = true;
+      tags = [ "network" ];
+
       module = { config, ... }: {
         username = "stevijo";
 

@@ -13,6 +13,26 @@
           ./_hardware-configuration.nix
         ];
 
+      nix = {
+        distributedBuilds = true;
+        buildMachines = [
+          {
+            hostName = "router";
+            systems = [ "x86_64-linux" "i686-linux" ];
+            maxJobs = 8;
+            speedFactor = 8;
+            sshUser = "stevijo";
+            sshKey = "/home/stevijo/.ssh/id_mldsa44_ed25519";
+            supportedFeatures = [ "big-parallel" "kvm" "nixos-test" ];
+          }
+        ];
+
+        settings = {
+          builders-use-substitutes = true;
+          trusted-users = [ "@wheel" ];
+        };
+      };
+
       # Bootloader.
       boot.loader.efi.canTouchEfiVariables = true;
 

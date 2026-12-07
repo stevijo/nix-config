@@ -17,6 +17,9 @@ in
       nixpkgs = inputs.nixpkgs-unstable;
       homeManager = inputs.home-manager-unstable;
       sshTarget = "stevijo@ally";
+      buildOnTarget = false;
+      tags = [ "gaming" ];
+
       module = { config, ... }: {
         username = "stevijo";
 
