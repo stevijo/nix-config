@@ -130,6 +130,8 @@ configuration of its users as well.
 | `stevijo-laptop` | nixos      | x86_64-linux   | the Framework 13                               |
 | `G56K599LK7`     | nix-darwin | aarch64-darwin | the macOS machine                              |
 | `vyos`           | nixos      | x86_64-linux   | the router in colocation handling ipv6         |
+| `k3s-master`     | nixos      | x86_64-linux   | the server of the Kubernetes cluster           |
+| `k3s-node-1`     | nixos      | x86_64-linux   | the first agent of the Kubernetes cluster      |
 
 ## Applying the configuration
 
@@ -140,6 +142,7 @@ which builds their configuration and copies it to them. It is in the devshell:
 colmena build                # build the configurations of the hosts
 colmena apply --on <host>    # deploy the configuration of a host
 colmena apply --on @network  # deploy the configuration of a group of hosts
+colmena apply --on @kubernetes # deploy the configuration of the cluster
 colmena apply-local          # deploy the configuration of this machine
 ```
 
