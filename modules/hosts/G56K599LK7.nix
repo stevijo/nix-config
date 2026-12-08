@@ -24,7 +24,7 @@ in
             {
               hostName = "router";
               systems = [ "x86_64-linux" "i686-linux" ];
-              maxJobs = 8;
+              maxJobs = 32;
               speedFactor = 8;
               sshUser = "stevijo";
               sshKey = "/Users/stefan.mayer/.ssh/id_rsa";

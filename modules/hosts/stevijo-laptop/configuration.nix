@@ -19,7 +19,7 @@
           {
             hostName = "router";
             systems = [ "x86_64-linux" "i686-linux" ];
-            maxJobs = 8;
+            maxJobs = 32;
             speedFactor = 8;
             sshUser = "stevijo";
             sshKey = "/home/stevijo/.ssh/id_mldsa44_ed25519";
