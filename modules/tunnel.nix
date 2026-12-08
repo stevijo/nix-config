@@ -26,7 +26,7 @@
 
       # The digits of a hexadecimal number.
       digits = hex:
-        lib.filter (c: c != "") (lib.splitString "" hex);
+        lib.filter (c: c != "") (lib.stringToCharacters hex);
 
       hexDigit = digit:
         let

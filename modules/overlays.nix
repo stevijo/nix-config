@@ -31,6 +31,7 @@ let
       });
       age-plugin-yubi25519 = final.callPackage ./packages/age-plugin-yubi25519.pkg.nix { };
       age-plugin-secp384 = final.callPackage ./packages/age-plugin-secp384.pkg.nix { };
+      colmena = inputs.colmena.packages.${system}.colmena;
       cosign =
         let
           version = "3.1.6";

@@ -7,7 +7,7 @@
 #
 # The SSH target of a host is split into the host, the user and the port,
 # which are the options of colmena.
-{ config, lib, inputs, self, ... }:
+{ config, lib, inputs, ... }:
 
 let
   # "stevijo@vyos:2222" -> { user = "stevijo"; host = "vyos"; port = 2222; }
@@ -90,7 +90,6 @@ in
       meta = {
         nixpkgs = hiveNixpkgs;
         specialArgs = { inherit inputs; };
-        machinesFile = self.nixosConfigurations.stevijo-laptop.config.environment.etc."nix/machines".source;
       } // lib.optionalAttrs (nodeNixpkgs != { }) {
         nodeNixpkgs = lib.filterAttrs (_: nixpkgs: nixpkgs != null) nodeNixpkgs;
       };
@@ -98,14 +97,4 @@ in
     // lib.mapAttrs nodeOf deployable
   );
 
-  perSystem = { pkgs, system, ... }: {
-    packages.colmena = inputs.colmena.packages.${system}.colmena;
-
-    # The home-manager configurations of the hosts which are not NixOS are
-    # activated by hand.
-    packages.home-manager = inputs.home-manager.packages.${system}.home-manager;
-  } // lib.optionalAttrs (lib.hasSuffix "-darwin" system) {
-    # The macOS hosts are not NixOS, so colmena cannot deploy them either.
-    packages.darwin-rebuild = inputs.nix-darwin.packages.${system}.darwin-rebuild;
-  };
 }

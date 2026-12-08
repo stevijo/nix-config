@@ -43,6 +43,7 @@
       age
       mise
       cosign
+      openssh
     ];
 
     fonts.packages = with pkgs; [

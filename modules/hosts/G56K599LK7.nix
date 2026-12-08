@@ -13,6 +13,21 @@ in
       module = { config, ... }: {
         username = "stefan.mayer";
 
+        nix = {
+          distributedBuilds = true;
+          buildMachines = [
+            {
+              hostName = "router";
+              systems = [ "x86_64-linux" "i686-linux" ];
+              maxJobs = 8;
+              speedFactor = 8;
+              sshUser = "stevijo";
+              sshKey = "/Users/stefan.mayer/.ssh/id_rsa";
+              supportedFeatures = [ "big-parallel" "kvm" "nixos-test" ];
+            }
+          ];
+        };
+
         nixpkgs.hostPlatform = "aarch64-darwin";
         networking.hostName = "G56K599LK7";
         system.stateVersion = 6;
