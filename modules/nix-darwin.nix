@@ -31,8 +31,6 @@
             default = "x86_64-linux";
             description = "The platform this host runs on.";
           };
-
-
         };
       });
       default = { };

@@ -30,6 +30,9 @@
     colmena.url = "github:nix-community/colmena/v0.6.0";
     colmena.inputs.nixpkgs.follows = "nixpkgs";
     colmena.inputs.stable.follows = "nixpkgs";
+
+    # determinate nix
+    determinate.url = "https://flakehub.com/f/DeterminateSystems/determinate/3";
   };
 
   # The dendritic pattern: every file below `modules/` is a top-level
