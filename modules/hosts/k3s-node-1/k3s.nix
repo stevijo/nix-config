@@ -15,20 +15,36 @@
       };
     };
 
-    systemd.services.stop-k3s = {
-      description = "Kill k3s";
-      wantedBy = [ "multi-user.target" ];
-      requiredBy = [ "k3s.service" ];
-      after = [ "iscsi.service" "iscsid.service" "remote-fs.target" ];
-      requires = [ "iscsi.service" "iscsid.service" "remote-fs.target" ];
-      before = [ "k3s.service" ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        ExecStart = "${pkgs.coreutils}/bin/true";
-        ExecStop = "${pkgs.k3s}/bin/k3s-killall.sh";
+    systemd.services.stop-k3s =
+      let
+        networkTargets = lib.optionals (!config.networking.useNetworkd) (
+          map (name: "network-addresses-${name}.service")
+            (lib.attrNames config.networking.interfaces)
+        );
+
+      in
+      {
+        description = "Kill k3s";
+        wantedBy = [ "multi-user.target" ];
+        requiredBy = [ "k3s.service" ];
+        after = networkTargets ++ [
+          "iscsi.service"
+          "iscsid.service"
+          "remote-fs.target"
+        ];
+        requires = networkTargets ++ [
+          "iscsi.service"
+          "iscsid.service"
+          "remote-fs.target"
+        ];
+        before = [ "k3s.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${pkgs.coreutils}/bin/true";
+          ExecStop = "${pkgs.k3s}/bin/k3s-killall.sh";
+        };
       };
-    };
 
     systemd.services.k3s = {
       path = [
