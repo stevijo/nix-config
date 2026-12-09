@@ -32,8 +32,8 @@
         !
         ipv6 route ${config.sops.placeholder."prefix-dd00"} blackhole
         ipv6 route ${config.sops.placeholder."prefix-dns64"} blackhole
-        ipv6 route ${config.sops.placeholder."prefix-dd01"} fe80::c05b:2fff:fec0:73f2 eth1.2
-        ipv6 route ${config.sops.placeholder."prefix-dd02"} fe80::78d6:d8ff:fe54:2f56 eth1.2
+        ipv6 route ${config.sops.placeholder."prefix-dd01"} fe80::e0e2:aeff:fed5:8d5a eth1.2
+        ipv6 route ${config.sops.placeholder."prefix-dd02"} fe80::68f2:59ff:fe81:8e73 eth1.2
         ipv6 route ${config.sops.placeholder."prefix-dead"} ${config.sops.placeholder."prefix-be00-host"}
         !
         interface wg0
