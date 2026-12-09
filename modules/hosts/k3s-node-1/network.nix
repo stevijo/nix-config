@@ -3,9 +3,10 @@
 
     networking.useDHCP = false;
     networking.defaultGateway = "192.168.178.1";
-    networking.defaultGateway6 = {
-      address = "fe80::aab8:e0ff:fe04:5222";
-      interface = "vlan2";
+
+    boot.kernel.sysctl = {
+      "net.ipv6.conf.all.accept_ra" = 2;
+      "net.ipv6.conf.default.accept_ra" = 2;
     };
 
     networking.nameservers = [ "192.168.178.1" ];
