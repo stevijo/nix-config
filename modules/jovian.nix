@@ -8,7 +8,7 @@
 
 {
   nixos.modules.jovian = { ... }: {
-    imports = [ inputs.jovian.nixosModules.default ];
+    imports = [ inputs.chaotic.vendored.jovian.nixosModules.default ];
 
     jovian.steam.enable = true;
     jovian.steamos.useSteamOSConfig = true;

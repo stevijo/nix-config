@@ -118,8 +118,10 @@ in
     # The modules of the hosts.
     nixos.hostModules = lib.mapAttrs
       (name: host:
+        (lib.optional (host.platform == "x86_64-linux") inputs.determinate.nixosModules.default) ++
         [
           host.module
+          inputs.chaotic.nixosModules.default
           (homeManagerOf host).nixosModules.home-manager
           config.nixos.modules.base
         ])
@@ -128,7 +130,10 @@ in
     # The systems of the hosts, without their extension.
     nixos.hostBase = lib.mapAttrs
       (name: host:
-        (nixpkgsOf host).lib.nixosSystem {
+        let
+          nixpkgs = nixpkgsOf host;
+        in
+        nixpkgs.lib.nixosSystem {
           specialArgs = { inherit inputs; };
           modules = config.nixos.hostModules.${name};
         })
