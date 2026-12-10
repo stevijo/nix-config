@@ -28,6 +28,7 @@
           REPOSITORY=ssh://borg@192.168.178.20:2222/var/backups/borg/yoforaride.com/backup
 
           # The key of the machine on the borg server.
+          export BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes
           export BORG_RSH="ssh -i /run/secrets/borg-ssh-key -o IdentitiesOnly=yes"
 
           borg create -v --stats \
