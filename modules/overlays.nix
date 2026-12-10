@@ -49,26 +49,6 @@ let
               })
             ];
           });
-
-      age-plugin-yubikey =
-        let
-          version = "0.6.0";
-        in
-        prev.lib.warnIf (prev.lib.versionAtLeast prev.age-plugin-yubikey.version version)
-          "nixpkgs' age-plugin-yubikey is ${prev.age-plugin-yubikey.version} now: remove the age-plugin-yubikey overlay"
-          prev.age-plugin-yubikey.overrideAttrs
-          (attrs: {
-            inherit version;
-
-            src = final.fetchFromGitHub {
-              owner = "str4d";
-              repo = "age-plugin-yubikey";
-              tag = "v${version}";
-              hash = "sha256-BLiwOLXYR8cXV0RwB/mgGeYubAi3vwvvkHpnZz2FayY=";
-            };
-
-            cargoHash = "sha256-vtamtRysiB22GA40gaeScQiElH9+VZcSa97CjTodhHA=";
-          });
       stevijoAge = age'.withPlugins (plugins: lib.attrsets.attrValues plugins ++ [
         age-plugin-yubi25519
         age-plugin-secp384
