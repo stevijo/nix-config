@@ -82,18 +82,28 @@
 
       "40-eth1-3" = {
         matchConfig.Name = "eth1.3";
-        networkConfig.Address = [
-          "192.168.10.1/24"
-          "${config.sops.placeholder."ipv6-eth1-3"}/64"
+        addresses = [
+          {
+            Address = "192.168.10.1/24";
+          }
+          {
+            Address = "${config.sops.placeholder."ipv6-eth1-3"}/64";
+            PreferredLifetime = 0;
+          }
         ];
         networkConfig.IPv6AcceptRA = false;
       };
 
       "40-eth1-4" = {
         matchConfig.Name = "eth1.4";
-        networkConfig.Address = [
-          "192.168.11.1/24"
-          "${config.sops.placeholder."ipv6-eth1-4"}/64"
+        addresses = [
+          {
+            Address = "192.168.11.1/24";
+          }
+          {
+            Address = "${config.sops.placeholder."ipv6-eth1-4"}/64";
+            PreferredLifetime = 0;
+          }
         ];
         networkConfig.IPv6AcceptRA = false;
       };
@@ -105,7 +115,10 @@
           "eth1.3"
           "eth1.4"
         ];
-        networkConfig.DHCP = lib.mkForce false;
+        networkConfig = {
+          LinkLocalAddressing = false;
+          DHCP = lib.mkForce false;
+        };
         linkConfig.RequiredForOnline = false;
       };
       "40-eth0" = {
