@@ -20,6 +20,8 @@
 
       settings = {
         PasswordAuthentication = false;
+        LoginGraceTime = 10;
+        MaxStartups = "30:30:100";
       };
     };
 
