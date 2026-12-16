@@ -20,8 +20,6 @@
         ip route ${config.sops.placeholder."public-ipv4"}/32 eth1 nexthop-vrf conn1
         ip route ${config.sops.placeholder."public-ipv4-secondary"}/32 eth2 nexthop-vrf conn2
         ip route 192.168.2.0/24 10.15.0.1
-
-        ip route 192.168.178.135/32 ${(lib.head config.tunnel.tunnels).innerRemote}
         !
         vrf conn1
          ip route 0.0.0.0/0 ${config.sops.placeholder."gateway-ipv4"}
