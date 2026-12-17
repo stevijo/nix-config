@@ -53,6 +53,7 @@
           "linux_nl_plugin.so".enable = true;
           "nat_plugin.so".enable = true;
           "l3xc_plugin.so".enable = true;
+          "tunnel_group_plugin.so".enable = true;
           "dns_plugin.so".enable = true;
           "crypto_sw_scheduler_plugin.so".enable = true;
           "ip_session_redirect_plugin.so".enable = true;

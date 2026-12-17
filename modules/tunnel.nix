@@ -1,3 +1,17 @@
+# The tunnels of GRE between the two routers, and the routing over them.
+#
+# The tunnels are made in the processor of the packets, and their other end is
+# one device of the kernel, which routes over it. Every tunnel has its own
+# pair of addresses on the connection to the provider, so that the packets of
+# every tunnel have addresses of their own on the wire, and the card of the
+# provider sends them to different queues.
+#
+# The tunnels are the members of one group of the processor of the packets,
+# and the device of the kernel is paired with the group instead of with a
+# tunnel: the kernel -- and the routing daemon with it -- sees one link to
+# the other side, and the processor of the packets hands every packet to
+# another tunnel of the group, so the traffic is spread over them packet by
+# packet. The tunnels themselves are not visible to the kernel.
 { ... }:
 
 {
@@ -24,60 +38,34 @@
       side = sides.${cfg.side};
       other = if cfg.side == "local" then sides.remote else sides.local;
 
-      # The digits of a hexadecimal number.
-      digits = hex:
-        lib.filter (c: c != "") (lib.stringToCharacters hex);
+      # The network of the tunnels of GRE. Every tunnel of the machine carries
+      # it: the tunnels are the paths to the same other side, and the kernel
+      # reaches the other side over the group of them.
+      innerNetwork = "10.14.1";
 
-      hexDigit = digit:
-        let
-          count = lib.foldl'
-            (acc: c: {
-              index = if acc.index == null && c == digit then acc.number else acc.index;
-              number = acc.number + 1;
-            })
-            { index = null; number = 0; }
-            (digits "0123456789abcdef");
-        in
-        count.index;
+      # The address of the machine on the network of the tunnels.
+      inner = "${innerNetwork}.${toString side.inner}";
 
-      hexToInt = hex:
-        lib.foldl' (acc: digit: acc * 16 + hexDigit digit) 0 (digits hex);
+      # The link-local addresses of the link which the tunnels make. The
+      # kernel does not make addresses of its own on the links, so they are
+      # written down.
+      linkLocal = side.linkLocal;
+      remoteLinkLocal = side.remoteLinkLocal;
 
-      intToHex = n:
-        let
-          all = "0123456789abcdef";
-        in
-        lib.substring (lib.div n 16) 1 all + lib.substring (lib.mod n 16) 1 all;
-
-      withLastByte = address: n:
-        let
-          hextets = lib.splitString ":" address;
-          last = lib.last hextets;
-          byte = hexToInt (lib.substring 2 2 last);
-        in
-        lib.concatStringsSep ":"
-          (lib.init hextets ++ [ ((lib.substring 0 2 last) + intToHex (byte + n)) ]);
-
-      solicitedNode = address:
-        let
-          hextets = lib.splitString ":" address;
-          last = lib.last hextets;
-          before = lib.elemAt hextets (lib.length hextets - 2);
-          bytes = lib.substring 2 2 before + last;
-        in
-        "ff02::1:ff" + lib.substring 0 2 bytes + ":" + lib.substring 2 4 bytes;
-
+      # The name of the tunnel of GRE in the processor of the packets. It is
+      # the place of the tunnel in the list, not the number of the tunnel:
+      # the processor names the tunnels in the order in which they are made.
+      gre = tunnel: "gre${toString tunnel.index}";
 
       tunnels = lib.map
         (n: {
           index = n;
+
+          # The addresses of the tunnel on the connection to the provider.
+          # They are the traffic selector of the IPsec and the addresses of
+          # the packets of the tunnel on the wire.
           outer = "10.12.${toString (n + 1)}.${toString side.outer}";
           outerRemote = "10.12.${toString (n + 1)}.${toString other.outer}";
-          inner = "10.14.${toString (n + 1)}.${toString side.inner}";
-          innerRemote = "10.14.${toString (n + 1)}.${toString other.inner}";
-          linkLocal = withLastByte side.linkLocal n;
-          remoteLinkLocal = withLastByte side.remoteLinkLocal n;
-          solicitedNode = solicitedNode (withLastByte side.remoteLinkLocal n);
         })
         (lib.range 0 (cfg.count - 1));
 
@@ -121,11 +109,9 @@
                   index = lib.mkOption {
                     type = lib.types.int;
                     description = ''
-                      The number of the tunnel, which is the number of the device of it in
-                      the kernel: the device is the one which is named in the rules of the
-                      firewall and in the configuration of the routing. It is not the
-                      place of the tunnel in the list: the processor of the packets names
-                      the tunnels of GRE in the order in which they are made.
+                      The number of the tunnel, which is the number of the tunnel of GRE
+                      in the processor of the packets and the name of its child in the
+                      connection of the IPsec.
                     '';
                   };
 
@@ -145,45 +131,6 @@
                       provider.
                     '';
                   };
-
-                  inner = lib.mkOption {
-                    type = lib.types.str;
-                    description = ''
-                      The address of the tunnel in the kernel, which is the address of the
-                      network of the tunnel of GRE.
-                    '';
-                  };
-
-                  innerRemote = lib.mkOption {
-                    type = lib.types.str;
-                    description = "The address of the other end of the tunnel in the kernel.";
-                  };
-
-                  linkLocal = lib.mkOption {
-                    type = lib.types.str;
-                    description = ''
-                      The link-local address of the link of the tunnel. The kernel does not
-                      make addresses of its own on the links, so they are written down.
-                    '';
-                  };
-
-                  remoteLinkLocal = lib.mkOption {
-                    type = lib.types.str;
-                    description = "The link-local address of the other side of the tunnel.";
-                  };
-
-                  solicitedNode = lib.mkOption {
-                    type = lib.types.str;
-                    description = ''
-                      The group of the neighbour discovery of the other side of the
-                      tunnel: the last three bytes of its link-local address, with the
-                      prefix ff02::1:ff.
-                      The packets of the group have to leave by the tunnel of the other
-                      side, or the neighbour of the link-local address of the other side
-                      is never resolved, and the sessions which use it -- the BFD -- are
-                      never established.
-                    '';
-                  };
                 };
               };
             in
@@ -193,7 +140,8 @@
                 description = ''
                   The number of the tunnels of GRE of the machine. There is one tunnel
                   per worker of the processor of the packets which is used, so that the
-                  traffic of the tunnels is spread over them.
+                  traffic of the tunnels is spread over them: the group of the tunnels
+                  sends every packet by another one of them.
                 '';
               };
 
@@ -217,6 +165,25 @@
                 '';
               };
 
+              device = lib.mkOption {
+                type = lib.types.str;
+                default = "vpptun0";
+                description = ''
+                  The name of the device of the kernel which is the pair of the group of
+                  the tunnels. It is the one interface of the link in the kernel: the
+                  routing, the OSPF and the rules of the firewall name it.
+                '';
+              };
+
+              group = lib.mkOption {
+                type = lib.types.str;
+                default = "tg0";
+                description = ''
+                  The name of the interface of the group of the tunnels in the processor
+                  of the packets. The device of the kernel is paired with it.
+                '';
+              };
+
               tunnels = lib.mkOption {
                 type = lib.types.listOf tunnelType;
                 default = [ ];
@@ -236,118 +203,91 @@
           networking.useNetworkd = lib.mkDefault true;
 
           services.vpp.startupConfig = lib.mkAfter (
-            lib.concatStrings
-              (map
-                (position:
-                  let
-                    tunnel = lib.elemAt tunnels position;
-                    gre = "gre${toString position}";
-                    tun = "tun${toString (4097 + position)}";
-                  in
-                  ''
-                    create gre tunnel src ${tunnel.outer} dst ${tunnel.outerRemote}
-                    lcp create ${gre} host-if vppgre${toString tunnel.index} tun
-                    set int mtu packet 1414 ${gre}
-                    set interface state ${gre} up
-                    l3xc add ${gre} via ${tun} ip4
-                  '')
-                (lib.range 0 (lib.length tunnels - 1))
-              )
-            + lib.concatStrings (map
-              (position:
-                let
-                  tunnel = lib.elemAt tunnels position;
-                in
-                ''
-                  ip route add 224.0.0.5/32 via gre${toString position}
-                  ip route add 224.0.0.6/32 via gre${toString position}
-                  ip route add ff02::5/128 via gre${toString position}
-                  ip route add ff02::6/128 via gre${toString position}
-                  ip route add ${tunnel.solicitedNode}/128 via gre${toString position}
-                  ip route add ${tunnel.remoteLinkLocal}/128 via gre${toString position}
-                '')
-              (lib.range 0 (lib.length tunnels - 1))
-            )
-          );
-
-          systemd.network.networks = lib.mkMerge [
-            (lib.listToAttrs (map
-              (tunnel: {
-                name = "40-vppgre${toString tunnel.index}";
-                value = {
-                  matchConfig.Name = "vppgre${toString tunnel.index}";
-                  address = [
-                    "${tunnel.inner}/24"
-                    "${tunnel.linkLocal}/128"
-                  ];
-                  networkConfig.IPv6LinkLocalAddressGenerationMode = "none";
-                };
-              })
-              tunnels))
-          ];
-
-          services.frr.config = lib.mkAfter (
             lib.concatMapStrings
               (tunnel: ''
-                ipv6 route ${tunnel.remoteLinkLocal}/128 vppgre${toString tunnel.index}
+                create gre tunnel src ${tunnel.outer} dst ${tunnel.outerRemote}
+                set int mtu packet 1414 ${gre tunnel}
+                set interface state ${gre tunnel} up
               '')
               tunnels
-            + lib.concatMapStrings
-              (tunnel: ''
-                interface vppgre${toString tunnel.index}
-                 ip ospf area 1.1.1.1
-                 ip ospf bfd
-                 ip ospf bfd profile wireguard
-                 ip ospf cost 1
-                 ip ospf dead-interval 40
-                 ipv6 ospf6 area 1.1.1.1
-                 ipv6 ospf6 bfd
-                 ipv6 ospf6 bfd profile wireguard
-                 ipv6 ospf6 cost 1
-                exit
-                !
-              '')
-              tunnels
+            + ''
+              create tunnel-group ${cfg.group} ${lib.concatMapStrings
+                (tunnel: "member ${gre tunnel} ")
+                tunnels}
+              set int mtu packet 1414 ${cfg.group}
+              set interface state ${cfg.group} up
+
+              lcp create ${cfg.group} host-if ${cfg.device} tun
+            ''
           );
 
-          systemd.network.links = lib.mkMerge [
-            (lib.listToAttrs (map
-              (tunnel: {
-                name = "10-vyos-vppgre${toString tunnel.index}";
-                value = {
-                  matchConfig.OriginalName = "vppgre${toString tunnel.index}";
-                  linkConfig.TransmitQueueLength = 4096;
-                };
-              })
-              tunnels))
-          ];
+          # The device of the kernel which is the pair of the group of the
+          # tunnels. It has the address of the network of the tunnels and the
+          # link-local address of the link which the tunnels make.
+          systemd.network.networks = {
+            "40-${cfg.device}" = {
+              matchConfig.Name = cfg.device;
+              address = [
+                "${inner}/24"
+                "${linkLocal}/128"
+              ];
+              networkConfig.IPv6LinkLocalAddressGenerationMode = "none";
+            };
+          };
+
+          # The route to the link-local address of the other side, and the
+          # adjacency of the OSPF and of the OSPFv3 on the link of the tunnels.
+          # The cost is the same as it was on every link of them, so that the
+          # paths over the provider have the same metric.
+          services.frr.config = lib.mkAfter ''
+            ipv6 route ${remoteLinkLocal}/128 ${cfg.device}
+            interface ${cfg.device}
+             ip ospf area 1.1.1.1
+             ip ospf bfd
+             ip ospf bfd profile wireguard
+             ip ospf cost 1
+             ip ospf dead-interval 40
+             ipv6 ospf6 area 1.1.1.1
+             ipv6 ospf6 bfd
+             ipv6 ospf6 bfd profile wireguard
+             ipv6 ospf6 cost 1
+            exit
+            !
+          '';
+
+          systemd.network.links = {
+            "10-vyos-${cfg.device}" = {
+              matchConfig.OriginalName = cfg.device;
+              linkConfig.TransmitQueueLength = 4096;
+            };
+          };
 
           boot.kernel.sysctl = {
             "net.ipv6.conf.default.addr_gen_mode" = 1;
           };
 
-          firewall.rules.mangle.ipv4.prerouting.rules = map
-            (tunnel: {
+          firewall.rules.mangle.ipv4.prerouting.rules = [
+            {
               action = "";
               counter = false;
               raw = ''
-                udp dport 3784 iifname "vppgre${toString tunnel.index}" ip ttl < 255 ip ttl set 255 continue
+                udp dport 3784 iifname "${cfg.device}" ip ttl < 255 ip ttl set 255 continue
               '';
               comment = "Keep the TTL of the BFD packets of the tunnel";
-            })
-            tunnels;
+            }
+          ];
 
-          firewall.rules.mangle.ipv6.prerouting.rules = map
-            (tunnel: {
+          firewall.rules.mangle.ipv6.prerouting.rules = [
+            {
               action = "";
               counter = false;
               raw = ''
-                ip6 nexthdr ospfigp iifname "vppgre${toString tunnel.index}" ip6 hoplimit set 1 continue
-                ip6 nexthdr udp udp dport 3784 iifname "vppgre${toString tunnel.index}" ip6 hoplimit set 255 continue
+                ip6 nexthdr ospfigp iifname "${cfg.device}" ip6 hoplimit set 1 continue
+                ip6 nexthdr udp udp dport 3784 iifname "${cfg.device}" ip6 hoplimit set 255 continue
               '';
               comment = "Keep the hop limit of the packets of the tunnel";
-            })
-            tunnels;
+            }
+          ];
         };
     };
 }

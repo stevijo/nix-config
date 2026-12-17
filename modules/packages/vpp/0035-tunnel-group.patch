@@ -1,0 +1,724 @@
+Subject: [PATCH] tunnel-group: an interface which spreads its traffic over a
+ group of tunnels
+
+The tunnels of GRE between the two routers are three, so that the traffic
+of them is spread over the queues of the card and over the workers of the
+processor of the packets. Every one of them had a device of its own in the
+kernel, which made the kernel route over three links to the same other
+side: the routing daemon saw three links, and the packets of a session
+could only be spread over them by an equalizer in the kernel.
+
+The group is one interface of the processor of the packets which stands for
+all of its members. The device of the kernel is paired with the group
+instead of a tunnel, so the kernel -- and the routing daemon with it -- sees
+one link, and the tunnels are not visible to it at all.
+
+The packets which the kernel sends are handed to the members of the group
+in turn: every packet goes over another tunnel, so the traffic is spread
+packet by packet.
+
+The packets which come back over a member are handed to the device of the
+kernel by the pair of the linux-cp plugin, which is what the kernel is: the
+router. They are not handed to the processor of the packets itself, which
+would answer the pings, the sessions and the routing protocols of the kernel
+on its own: the redirect of the punts of the pair only covers the protocols
+which the processor of the packets has no handler for, which is why the
+tunnels needed a cross-connect of their own before. Without a device of the
+kernel, the packets are routed as if they had arrived on the interface of
+the group.
+
+The packets which the processor of the packets routes over the group itself
+-- the traffic which does not come from the kernel -- pass the node of the
+group twice, so their TTL is counted down twice. The packets of the kernel
+are marked as locally originated and are not counted down at all.
+
+	create tunnel-group <name> member <interface> [member <interface> ...]
+	show tunnel-group
+
+diff --git a/plugins/tunnel-group/CMakeLists.txt b/plugins/tunnel-group/CMakeLists.txt
+new file mode 100644
+index 0000000..5ddfec3
+--- /dev/null
++++ b/plugins/tunnel-group/CMakeLists.txt
+@@ -0,0 +1,17 @@
++# Copyright (c) 2026 Stefan Mayer
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at:
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++add_vpp_plugin(tunnel_group
++  SOURCES
++  tunnel_group.c
++)
+diff --git a/plugins/tunnel-group/tunnel_group.c b/plugins/tunnel-group/tunnel_group.c
+new file mode 100644
+index 0000000..4e75058
+--- /dev/null
++++ b/plugins/tunnel-group/tunnel_group.c
+@@ -0,0 +1,658 @@
++/*
++ * tunnel_group.c : an interface which spreads its traffic over a group of
++ * tunnels, packet by packet
++ *
++ * Copyright (c) 2026 Stefan Mayer
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at:
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <vnet/vnet.h>
++#include <vnet/ip/ip.h>
++#include <vnet/ip/ip4_packet.h>
++#include <vnet/ip/ip6_packet.h>
++#include <vnet/ip/ip_punt_drop.h>
++#include <vnet/adj/adj_nbr.h>
++#include <vnet/adj/adj_midchain.h>
++#include <vnet/feature/feature.h>
++#include <vnet/interface.h>
++#include <vnet/interface_funcs.h>
++#include <vnet/plugin/plugin.h>
++#include <vpp/app/version.h>
++
++typedef enum
++{
++  TUNNEL_GROUP_AF_IP4 = 0,
++  TUNNEL_GROUP_AF_IP6,
++  TUNNEL_GROUP_N_AF,
++} tunnel_group_af_t;
++
++/**
++ * A member of a group: the interface of a tunnel and the adjacency which
++ * sends the packets over it.
++ */
++typedef struct
++{
++  u32 sw_if_index;
++  adj_index_t adj_index[TUNNEL_GROUP_N_AF];
++} tunnel_group_member_t;
++
++typedef struct
++{
++  CLIB_CACHE_LINE_ALIGN_MARK (cacheline0);
++
++  /** The member which the next packet is sent over. */
++  u32 next;
++
++  /** The packets which were sent over every member. */
++  u64 *packets;
++} tunnel_group_per_thread_t;
++
++typedef struct
++{
++  u32 hw_if_index;
++  u32 sw_if_index;
++
++  tunnel_group_member_t *members;
++  tunnel_group_per_thread_t *per_thread;
++} tunnel_group_t;
++
++typedef struct
++{
++  tunnel_group_t *groups;
++
++  /** The group of an interface, by the interface of the group. */
++  index_t *group_by_sw_if_index;
++
++  /** The group of an interface, by the interface of a member. */
++  index_t *group_by_member_sw_if_index;
++
++  u32 next_instance;
++} tunnel_group_main_t;
++
++tunnel_group_main_t tunnel_group_main;
++
++VLIB_PLUGIN_REGISTER () = {
++  .version = VPP_BUILD_VER,
++  .description = "Group of tunnels, spread over its members packet by packet",
++};
++
++/*
++ * The interface of the group
++ */
++
++static clib_error_t *
++tunnel_group_admin_up_down (vnet_main_t *vnm, u32 hw_if_index, u32 flags)
++{
++  if (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP)
++    vnet_hw_interface_set_flags (vnm, hw_if_index,
++				 VNET_HW_INTERFACE_FLAG_LINK_UP);
++  else
++    vnet_hw_interface_set_flags (vnm, hw_if_index, 0 /* down */);
++
++  return /* no error */ 0;
++}
++
++VNET_DEVICE_CLASS (tunnel_group_device_class) = {
++  .name = "tunnel-group",
++  .admin_up_down_function = tunnel_group_admin_up_down,
++};
++
++/**
++ * The packets of the group are not rewritten: they are handed to the
++ * adjacency of a member, which does the encapsulation of its tunnel.
++ */
++static u8 *
++tunnel_group_build_rewrite (vnet_main_t *vnm, u32 sw_if_index,
++			    vnet_link_t link_type, const void *dst_address)
++{
++  return (NULL);
++}
++
++/**
++ * The adjacency of the group is a midchain without a rewrite, whose next
++ * node is the node of the group: the packets which are routed over the
++ * interface of the group are sent to the node which chooses a member.
++ */
++static void
++tunnel_group_update_adj (vnet_main_t *vnm, u32 sw_if_index, adj_index_t ai)
++{
++  adj_nbr_midchain_update_rewrite (ai, NULL, NULL, 0, NULL);
++}
++
++VNET_HW_INTERFACE_CLASS (tunnel_group_hw_interface_class) = {
++  .name = "tunnel-group",
++  .build_rewrite = tunnel_group_build_rewrite,
++  .update_adjacency = tunnel_group_update_adj,
++  .flags = VNET_HW_INTERFACE_CLASS_FLAG_P2P,
++};
++
++/*
++ * The output of the group: every packet goes over another member
++ */
++
++typedef enum
++{
++  TUNNEL_GROUP_OUTPUT_NEXT_IP4_MIDCHAIN,
++  TUNNEL_GROUP_OUTPUT_NEXT_IP6_MIDCHAIN,
++  TUNNEL_GROUP_OUTPUT_NEXT_DROP,
++  TUNNEL_GROUP_OUTPUT_N_NEXT,
++} tunnel_group_output_next_t;
++
++typedef struct
++{
++  u32 sw_if_index;
++  u32 member_sw_if_index;
++  u32 adj_index;
++} tunnel_group_output_trace_t;
++
++static u8 *
++format_tunnel_group_output_trace (u8 *s, va_list *args)
++{
++  CLIB_UNUSED (vlib_main_t * vm) = va_arg (*args, vlib_main_t *);
++  CLIB_UNUSED (vlib_node_t * node) = va_arg (*args, vlib_node_t *);
++  tunnel_group_output_trace_t *t =
++    va_arg (*args, tunnel_group_output_trace_t *);
++
++  return format (s, "tunnel-group-output: %u -> %u adj %u", t->sw_if_index,
++		 t->member_sw_if_index, t->adj_index);
++}
++
++VLIB_NODE_FN (tunnel_group_output_node) (vlib_main_t *vm,
++					 vlib_node_runtime_t *node,
++					 vlib_frame_t *frame)
++{
++  tunnel_group_main_t *tgm = &tunnel_group_main;
++  vnet_main_t *vnm = vnet_get_main ();
++  u32 n_left_from, *from, *to_next, n_left_to_next, next_index;
++  u32 thread_index = vm->thread_index;
++
++  next_index = node->cached_next_index;
++  n_left_from = frame->n_vectors;
++  from = vlib_frame_vector_args (frame);
++
++  while (n_left_from > 0)
++    {
++      vlib_get_next_frame (vm, node, next_index, to_next, n_left_to_next);
++
++      while (n_left_from > 0 && n_left_to_next > 0)
++	{
++	  vlib_buffer_t *b0;
++	  u32 bi0, next0, sw_if_index0, n_members, i, start0, member0;
++	  u32 member_sw_if_index0;
++	  index_t gi0;
++	  tunnel_group_t *tg;
++	  tunnel_group_member_t *m0;
++	  tunnel_group_per_thread_t *pt;
++	  ip4_header_t *ip0;
++
++	  bi0 = to_next[0] = from[0];
++
++	  from += 1;
++	  to_next += 1;
++	  n_left_from -= 1;
++	  n_left_to_next -= 1;
++
++	  b0 = vlib_get_buffer (vm, bi0);
++	  next0 = TUNNEL_GROUP_OUTPUT_NEXT_DROP;
++	  member0 = ~0;
++	  member_sw_if_index0 = ~0;
++	  sw_if_index0 = vnet_buffer (b0)->sw_if_index[VLIB_TX];
++	  gi0 = vec_len (tgm->group_by_sw_if_index) > sw_if_index0 ?
++		  tgm->group_by_sw_if_index[sw_if_index0] :
++		  INDEX_INVALID;
++
++	  if (PREDICT_FALSE (gi0 == INDEX_INVALID))
++	    goto trace0;
++
++	  tg = pool_elt_at_index (tgm->groups, gi0);
++	  pt = &tg->per_thread[thread_index];
++	  n_members = vec_len (tg->members);
++
++	  /*
++	   * The member which the last packet was sent over is the one which
++	   * the next packet is tried on: the packets are spread over the
++	   * members in turn, and a member which is down is skipped.
++	   */
++	  start0 = pt->next;
++	  for (i = 0; i < n_members; i++)
++	    {
++	      u32 mi = (start0 + i) % n_members;
++	      m0 = &tg->members[mi];
++
++	      if (vnet_sw_interface_is_valid (vnm, m0->sw_if_index) &&
++		  vnet_sw_interface_is_admin_up (vnm, m0->sw_if_index))
++		{
++		  member0 = mi;
++		  break;
++		}
++	    }
++
++	  if (PREDICT_FALSE (member0 == ~0))
++	    goto trace0;
++
++	  m0 = &tg->members[member0];
++	  member_sw_if_index0 = m0->sw_if_index;
++	  pt->next = (member0 + 1) % n_members;
++	  pt->packets[member0] += 1;
++
++	  ip0 = vlib_buffer_get_current (b0);
++	  if ((ip0->ip_version_and_header_length & 0xF0) == 0x60)
++	    {
++	      vnet_buffer (b0)->ip.adj_index[VLIB_TX] =
++		m0->adj_index[TUNNEL_GROUP_AF_IP6];
++	      next0 = TUNNEL_GROUP_OUTPUT_NEXT_IP6_MIDCHAIN;
++	    }
++	  else
++	    {
++	      vnet_buffer (b0)->ip.adj_index[VLIB_TX] =
++		m0->adj_index[TUNNEL_GROUP_AF_IP4];
++	      next0 = TUNNEL_GROUP_OUTPUT_NEXT_IP4_MIDCHAIN;
++	    }
++
++	  vnet_buffer (b0)->sw_if_index[VLIB_TX] = m0->sw_if_index;
++
++	  vlib_increment_combined_counter (
++	    &vnm->interface_main
++	       .combined_sw_if_counters[VNET_INTERFACE_COUNTER_TX],
++	    thread_index, sw_if_index0, 1 /* packets */,
++	    vlib_buffer_length_in_chain (vm, b0) /* bytes */);
++
++	trace0:
++	  if (PREDICT_FALSE ((b0->flags & VLIB_BUFFER_IS_TRACED)))
++	    {
++	      tunnel_group_output_trace_t *t =
++		vlib_add_trace (vm, node, b0, sizeof (*t));
++
++	      t->sw_if_index = sw_if_index0;
++	      t->member_sw_if_index = member_sw_if_index0;
++	      t->adj_index = vnet_buffer (b0)->ip.adj_index[VLIB_TX];
++	    }
++
++	  vlib_validate_buffer_enqueue_x1 (vm, node, next_index, to_next,
++					   n_left_to_next, bi0, next0);
++	}
++
++      vlib_put_next_frame (vm, node, next_index, n_left_to_next);
++    }
++
++  return frame->n_vectors;
++}
++
++VLIB_REGISTER_NODE (tunnel_group_output_node) = {
++  .name = "tunnel-group-output",
++  .vector_size = sizeof (u32),
++  .format_trace = format_tunnel_group_output_trace,
++  .type = VLIB_NODE_TYPE_INTERNAL,
++
++  .n_next_nodes = TUNNEL_GROUP_OUTPUT_N_NEXT,
++  .next_nodes = {
++    [TUNNEL_GROUP_OUTPUT_NEXT_IP4_MIDCHAIN] = "ip4-midchain",
++    [TUNNEL_GROUP_OUTPUT_NEXT_IP6_MIDCHAIN] = "ip6-midchain",
++    [TUNNEL_GROUP_OUTPUT_NEXT_DROP] = "error-drop",
++  },
++};
++
++/*
++ * The input of the members: the packets which come back over a member are
++ * marked as if they had arrived on the interface of the group, and the pair
++ * of the linux-cp plugin sends them to the kernel.
++ */
++
++typedef enum
++{
++  TUNNEL_GROUP_RX_NEXT_DROP,
++  TUNNEL_GROUP_RX_NEXT_HOST,
++  TUNNEL_GROUP_RX_N_NEXT,
++} tunnel_group_rx_next_t;
++
++typedef struct
++{
++  u32 rx_sw_if_index;
++  u32 group_sw_if_index;
++} tunnel_group_rx_trace_t;
++
++static u8 *
++format_tunnel_group_rx_trace (u8 *s, va_list *args)
++{
++  CLIB_UNUSED (vlib_main_t * vm) = va_arg (*args, vlib_main_t *);
++  CLIB_UNUSED (vlib_node_t * node) = va_arg (*args, vlib_node_t *);
++  tunnel_group_rx_trace_t *t = va_arg (*args, tunnel_group_rx_trace_t *);
++
++  return format (s, "tunnel-group-rx: %u -> %u", t->rx_sw_if_index,
++		 t->group_sw_if_index);
++}
++
++static_always_inline uword
++tunnel_group_rx_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
++			vlib_frame_t *frame, fib_protocol_t fproto)
++{
++  tunnel_group_main_t *tgm = &tunnel_group_main;
++  vnet_main_t *vnm = vnet_get_main ();
++  u32 n_left_from, *from, *to_next, n_left_to_next, next_index;
++  u32 thread_index = vm->thread_index;
++
++  next_index = node->cached_next_index;
++  n_left_from = frame->n_vectors;
++  from = vlib_frame_vector_args (frame);
++
++  while (n_left_from > 0)
++    {
++      vlib_get_next_frame (vm, node, next_index, to_next, n_left_to_next);
++
++      while (n_left_from > 0 && n_left_to_next > 0)
++	{
++	  vlib_buffer_t *b0;
++	  u32 bi0, next0, sw_if_index0, group_sw_if_index0;
++	  index_t gi0;
++
++	  bi0 = to_next[0] = from[0];
++
++	  from += 1;
++	  to_next += 1;
++	  n_left_from -= 1;
++	  n_left_to_next -= 1;
++
++	  b0 = vlib_get_buffer (vm, bi0);
++	  next0 = TUNNEL_GROUP_RX_NEXT_DROP;
++
++	  sw_if_index0 = vnet_buffer (b0)->sw_if_index[VLIB_RX];
++	  group_sw_if_index0 = sw_if_index0;
++	  gi0 = vec_len (tgm->group_by_member_sw_if_index) > sw_if_index0 ?
++		  tgm->group_by_member_sw_if_index[sw_if_index0] :
++		  INDEX_INVALID;
++
++	  if (PREDICT_TRUE (gi0 != INDEX_INVALID))
++	    {
++	      tunnel_group_t *tg = pool_elt_at_index (tgm->groups, gi0);
++
++	      group_sw_if_index0 = tg->sw_if_index;
++	      vnet_buffer (b0)->sw_if_index[VLIB_RX] = group_sw_if_index0;
++
++	      vlib_increment_combined_counter (
++		&vnm->interface_main
++		   .combined_sw_if_counters[VNET_INTERFACE_COUNTER_RX],
++		thread_index, group_sw_if_index0, 1 /* packets */,
++		vlib_buffer_length_in_chain (vm, b0) /* bytes */);
++
++	      /*
++	       * The pair of the linux-cp plugin sends the packets of the
++	       * group to the device of the kernel, which is what the kernel
++	       * is: the router. The packets are not handed to the processor
++	       * of the packets itself, which would answer the pings, the
++	       * sessions and the routing protocols of the kernel on its own.
++	       */
++	      if (ip_punt_redirect_find (fproto, group_sw_if_index0) !=
++		  INDEX_INVALID)
++		next0 = TUNNEL_GROUP_RX_NEXT_HOST;
++	      else
++		vnet_feature_next (&next0, b0);
++	    }
++	  else
++	    vnet_feature_next (&next0, b0);
++
++	  if (PREDICT_FALSE ((b0->flags & VLIB_BUFFER_IS_TRACED)))
++	    {
++	      tunnel_group_rx_trace_t *t =
++		vlib_add_trace (vm, node, b0, sizeof (*t));
++
++	      t->rx_sw_if_index = sw_if_index0;
++	      t->group_sw_if_index = group_sw_if_index0;
++	    }
++
++	  vlib_validate_buffer_enqueue_x1 (vm, node, next_index, to_next,
++					   n_left_to_next, bi0, next0);
++	}
++
++      vlib_put_next_frame (vm, node, next_index, n_left_to_next);
++    }
++
++  return frame->n_vectors;
++}
++
++VLIB_NODE_FN (tunnel_group_rx_ip4_node) (vlib_main_t *vm,
++					 vlib_node_runtime_t *node,
++					 vlib_frame_t *frame)
++{
++  return tunnel_group_rx_inline (vm, node, frame, FIB_PROTOCOL_IP4);
++}
++
++VLIB_NODE_FN (tunnel_group_rx_ip6_node) (vlib_main_t *vm,
++					 vlib_node_runtime_t *node,
++					 vlib_frame_t *frame)
++{
++  return tunnel_group_rx_inline (vm, node, frame, FIB_PROTOCOL_IP6);
++}
++
++VLIB_REGISTER_NODE (tunnel_group_rx_ip4_node) = {
++  .name = "tunnel-group-rx-ip4",
++  .vector_size = sizeof (u32),
++  .format_trace = format_tunnel_group_rx_trace,
++  .type = VLIB_NODE_TYPE_INTERNAL,
++
++  .n_next_nodes = TUNNEL_GROUP_RX_N_NEXT,
++  .next_nodes = {
++    [TUNNEL_GROUP_RX_NEXT_DROP] = "error-drop",
++    [TUNNEL_GROUP_RX_NEXT_HOST] = "linux-cp-punt",
++  },
++};
++
++VLIB_REGISTER_NODE (tunnel_group_rx_ip6_node) = {
++  .name = "tunnel-group-rx-ip6",
++  .vector_size = sizeof (u32),
++  .format_trace = format_tunnel_group_rx_trace,
++  .type = VLIB_NODE_TYPE_INTERNAL,
++
++  .n_next_nodes = TUNNEL_GROUP_RX_N_NEXT,
++  .next_nodes = {
++    [TUNNEL_GROUP_RX_NEXT_DROP] = "error-drop",
++    [TUNNEL_GROUP_RX_NEXT_HOST] = "linux-cp-punt",
++  },
++};
++
++VNET_FEATURE_INIT (tunnel_group_rx_ip4_feat, static) = {
++  .arc_name = "ip4-unicast",
++  .node_name = "tunnel-group-rx-ip4",
++};
++
++VNET_FEATURE_INIT (tunnel_group_rx_ip4_mcast_feat, static) = {
++  .arc_name = "ip4-multicast",
++  .node_name = "tunnel-group-rx-ip4",
++};
++
++VNET_FEATURE_INIT (tunnel_group_rx_ip6_feat, static) = {
++  .arc_name = "ip6-unicast",
++  .node_name = "tunnel-group-rx-ip6",
++};
++
++VNET_FEATURE_INIT (tunnel_group_rx_ip6_mcast_feat, static) = {
++  .arc_name = "ip6-multicast",
++  .node_name = "tunnel-group-rx-ip6",
++};
++
++/*
++ * The commands
++ */
++
++static clib_error_t *
++tunnel_group_create (u8 *name, u32 *members)
++{
++  tunnel_group_main_t *tgm = &tunnel_group_main;
++  vnet_main_t *vnm = vnet_get_main ();
++  vlib_main_t *vm = vlib_get_main ();
++  vnet_hw_interface_t *hw;
++  tunnel_group_t *tg;
++  tunnel_group_per_thread_t *pt;
++  u32 *m;
++  ip46_address_t zero_addr = {};
++
++  if (vec_len (members) == 0)
++    return clib_error_return (0, "the group has no members");
++
++  vec_foreach (m, members)
++    {
++      if (vec_len (tgm->group_by_member_sw_if_index) > *m &&
++	  tgm->group_by_member_sw_if_index[*m] != INDEX_INVALID)
++	return clib_error_return (0, "%U is a member of another group",
++				  format_vnet_sw_if_index_name, vnm, *m);
++    }
++
++  pool_get (tgm->groups, tg);
++  tg->hw_if_index = vnet_register_interface (
++    vnm, tunnel_group_device_class.index, tgm->next_instance,
++    tunnel_group_hw_interface_class.index, tgm->next_instance);
++  tgm->next_instance += 1;
++
++  hw = vnet_get_hw_interface (vnm, tg->hw_if_index);
++  tg->sw_if_index = hw->sw_if_index;
++  tg->members = NULL;
++  tg->per_thread = NULL;
++
++  vnet_rename_interface (vnm, tg->hw_if_index, (char *) name);
++
++  /*
++   * The adjacency of the group sends the packets to the node which chooses
++   * a member, so the node is the end of the output of the interface.
++   */
++  vnet_set_interface_l3_output_node (vm, tg->sw_if_index,
++				     (u8 *) "tunnel-group-output");
++
++  vec_validate_init_empty (tgm->group_by_sw_if_index, tg->sw_if_index,
++			   INDEX_INVALID);
++  tgm->group_by_sw_if_index[tg->sw_if_index] = tg - tgm->groups;
++
++  vec_foreach (m, members)
++    {
++      tunnel_group_member_t member = { .sw_if_index = *m };
++
++      member.adj_index[TUNNEL_GROUP_AF_IP4] = adj_nbr_add_or_lock (
++	FIB_PROTOCOL_IP4, VNET_LINK_IP4, &zero_addr, *m);
++      member.adj_index[TUNNEL_GROUP_AF_IP6] = adj_nbr_add_or_lock (
++	FIB_PROTOCOL_IP6, VNET_LINK_IP6, &zero_addr, *m);
++
++      vec_add1 (tg->members, member);
++
++      vec_validate_init_empty (tgm->group_by_member_sw_if_index, *m,
++			       INDEX_INVALID);
++      tgm->group_by_member_sw_if_index[*m] = tg - tgm->groups;
++
++      vnet_feature_enable_disable ("ip4-unicast", "tunnel-group-rx-ip4", *m,
++				   1, NULL, 0);
++      vnet_feature_enable_disable ("ip4-multicast", "tunnel-group-rx-ip4", *m,
++				   1, NULL, 0);
++      vnet_feature_enable_disable ("ip6-unicast", "tunnel-group-rx-ip6", *m,
++				   1, NULL, 0);
++      vnet_feature_enable_disable ("ip6-multicast", "tunnel-group-rx-ip6", *m,
++				   1, NULL, 0);
++    }
++
++  vec_validate (tg->per_thread, vlib_get_n_threads () - 1);
++  vec_foreach (pt, tg->per_thread)
++    {
++      pt->next = 0;
++      vec_validate (pt->packets, vec_len (members) - 1);
++      vec_zero (pt->packets);
++    }
++
++  return /* no error */ 0;
++}
++
++static clib_error_t *
++tunnel_group_create_command_fn (vlib_main_t *vm, unformat_input_t *input,
++				vlib_cli_command_t *cmd)
++{
++  vnet_main_t *vnm = vnet_get_main ();
++  u8 *name = NULL;
++  u32 *members = NULL, sw_if_index;
++  clib_error_t *error;
++
++  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
++    {
++      if (unformat (input, "member %U", unformat_vnet_sw_interface, vnm,
++		    &sw_if_index))
++	vec_add1 (members, sw_if_index);
++      else if (unformat (input, "%v", &name))
++	;
++      else
++	{
++	  error = clib_error_return (0, "unknown input `%U'",
++				     format_unformat_error, input);
++	  goto done;
++	}
++    }
++
++  if (name == NULL)
++    {
++      error = clib_error_return (0, "no name for the group");
++      goto done;
++    }
++
++  error = tunnel_group_create (name, members);
++
++done:
++  vec_free (name);
++  vec_free (members);
++  return error;
++}
++
++VLIB_CLI_COMMAND (tunnel_group_create_command, static) = {
++  .path = "create tunnel-group",
++  .short_help = "create tunnel-group <name> member <interface> ...",
++  .function = tunnel_group_create_command_fn,
++};
++
++static clib_error_t *
++tunnel_group_show_command_fn (vlib_main_t *vm, unformat_input_t *input,
++			      vlib_cli_command_t *cmd)
++{
++  tunnel_group_main_t *tgm = &tunnel_group_main;
++  vnet_main_t *vnm = vnet_get_main ();
++  tunnel_group_t *tg;
++
++  pool_foreach (tg, tgm->groups)
++    {
++      tunnel_group_member_t *m;
++      u32 i;
++
++      vlib_cli_output (vm, "%U:", format_vnet_sw_if_index_name, vnm,
++		       tg->sw_if_index);
++
++      vec_foreach (m, tg->members)
++	{
++	  u64 packets = 0;
++
++	  for (i = 0; i < vec_len (tg->per_thread); i++)
++	    packets += tg->per_thread[i].packets[m - tg->members];
++
++	  vlib_cli_output (vm, "  %U: %lu packets",
++			   format_vnet_sw_if_index_name, vnm, m->sw_if_index,
++			   packets);
++	}
++    }
++
++  return /* no error */ 0;
++}
++
++VLIB_CLI_COMMAND (tunnel_group_show_command, static) = {
++  .path = "show tunnel-group",
++  .short_help = "show tunnel-group",
++  .function = tunnel_group_show_command_fn,
++  .is_mp_safe = 1,
++};
++
++/*
++ * fd.io coding-style-patch-verification: ON
++ *
++ * Local Variables:
++ * eval: (c-set-style "gnu")
++ * End:
++ */

@@ -6,6 +6,13 @@
     systemd.services.strongswan-swanctl = {
       after = [ "vpp.service" ];
       wants = [ "vpp.service" ];
+
+      # The associations of the IPsec live in the processor of the packets,
+      # which only learns them from the events of the kernel when they are
+      # made: a restart of the processor loses them, and the tunnels are
+      # silent until they are made again. The service is therefore restarted
+      # with the processor.
+      partOf = [ "vpp.service" ];
     };
     services.strongswan-swanctl = {
       enable = true;

@@ -114,5 +114,6 @@ vpp.overrideAttrs (old: rec {
     ./vpp/0001-fix-dispatch-trace.patch
     ./vpp/0002-add-chacha20-support.patch
     ./vpp/0034-spread-ipsec-sa-over-workers.patch
+    ./vpp/0035-tunnel-group.patch
   ];
 })

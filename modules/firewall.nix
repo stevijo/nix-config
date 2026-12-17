@@ -8,7 +8,7 @@
 #
 #   imports = [ firewall ];
 #
-#   firewall.groups.interface.wireguard = [ "wg0" "eth2.6" "vppgre0" ];
+#   firewall.groups.interface.wireguard = [ "wg0" "eth2.6" "vpptun0" ];
 #   firewall.rules.filter.ipv4.input = {
 #     defaultAction = "drop";
 #     rules = [

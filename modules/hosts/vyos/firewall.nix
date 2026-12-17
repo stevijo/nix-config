@@ -13,7 +13,8 @@
         home = [
           "wg0"
           "eth5"
-        ] ++ map (tunnel: "vppgre${toString tunnel.index}") config.tunnel.tunnels;
+          config.tunnel.device
+        ];
       };
 
       network = {

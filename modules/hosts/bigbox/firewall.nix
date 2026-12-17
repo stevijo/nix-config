@@ -20,7 +20,8 @@
         wireguard = [
           "wg0"
           "eth2.6"
-        ] ++ map (tunnel: "vppgre${toString tunnel.index}") config.tunnel.tunnels;
+          config.tunnel.device
+        ];
       };
 
       address = {
