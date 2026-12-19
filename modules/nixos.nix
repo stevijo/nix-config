@@ -118,10 +118,24 @@ in
     # The modules of the hosts.
     nixos.hostModules = lib.mapAttrs
       (name: host:
+        let
+          nixpkgs = nixpkgsOf host;
+        in
         (lib.optional (host.platform == "x86_64-linux") inputs.determinate.nixosModules.default) ++
+        (lib.optionals (nixpkgs == inputs.nixpkgs-unstable)
+          [
+
+            inputs.chaotic.nixosModules.default
+            {
+              chaotic.nyx.overlay.flakeNixpkgs.config = {
+                allowBroken = true;
+                allowUnsupportedSystem = true;
+                allowUnfree = true;
+              };
+            }
+          ]) ++
         [
           host.module
-          inputs.chaotic.nixosModules.default
           (homeManagerOf host).nixosModules.home-manager
           config.nixos.modules.base
         ])

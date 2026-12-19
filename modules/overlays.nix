@@ -21,7 +21,6 @@ let
     rec {
       inherit (unstable)
         kitty
-        neovim-unwrapped
         sway-unwrapped
         wlroots
         yubico-piv-tool

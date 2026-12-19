@@ -34,6 +34,7 @@
 
     # caching
     chaotic.url = "github:chaotic-cx/nyx/nyxpkgs-unstable";
+    chaotic.inputs.nixpkgs.follows = "nixpkgs-unstable";
   };
 
   # The dendritic pattern: every file below `modules/` is a top-level

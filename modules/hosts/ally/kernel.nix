@@ -5,16 +5,6 @@
 
     boot.kernelPackages = pkgs.jovianPackages.linuxPackages;
 
-    boot.kernelPatches = [
-      {
-        name = "0010-hid-asus-ally-alias-LED-to-go_s-and-fix-mc_subled";
-        patch = ./kernel/0010-hid-asus-ally-alias-LED-to-go_s-and-fix-mc_subled.patch;
-      }
-      {
-        name = "0011-hid-asus-ally-add-effect-speed-mode-sysfs";
-        patch = ./kernel/0011-hid-asus-ally-add-effect-speed-mode-sysfs.patch;
-      }
-    ];
     boot.kernel.sysctl = {
       "kernel.sysrq" = 1;
       "kernel.split_lock_mitigate" = 0;

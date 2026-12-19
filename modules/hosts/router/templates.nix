@@ -31,5 +31,16 @@
         file = strongswanConfig;
         mode = "0444";
       };
+
+      nix.extraOptions = ''
+        !include ${config.sops.templates."access-tokens.conf".path}
+      '';
+
+      sops.templates."access-tokens.conf" = {
+        content = ''
+          access-tokens = github.com=${config.sops.placeholder.github}
+        '';
+        mode = "0644";
+      };
     };
 }

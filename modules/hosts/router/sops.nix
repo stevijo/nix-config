@@ -8,5 +8,6 @@
     sops.secrets.ikev-fritz = { };
     sops.secrets.remote-fritz = { };
     sops.secrets.remote-local = { };
+    sops.secrets.github = { };
   };
 }
